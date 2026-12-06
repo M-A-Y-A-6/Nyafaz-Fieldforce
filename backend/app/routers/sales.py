@@ -3,7 +3,7 @@ from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, status, Depends
 from app.database import get_supabase
-from app.security import get_current_user
+from app.dependencies import get_current_user, get_manager_executive_ids
 
 router = APIRouter()
 
@@ -41,18 +41,28 @@ class CreateSaleRequest(BaseModel):
 
 @router.get("", response_model=List[Dict[str, Any]])
 async def get_sales(current_user: Dict[str, Any] = Depends(get_current_user)):
-    """Fetch all recorded sales opportunities."""
+    """Fetch recorded sales opportunities (scoped to manager's team or executive's own deals)."""
     try:
         db = get_supabase()
-        res = db.table("sales_opportunities").select("*, salons(salon_name)").order("sales_date", desc=True).execute()
-        if res.data:
-            formatted = []
-            for s in res.data:
-                s_copy = {**s}
-                if isinstance(s.get("salons"), dict):
-                    s_copy["salon_name"] = s["salons"].get("salon_name", "Salon Outlet")
-                formatted.append(s_copy)
-            return formatted
+        query = db.table("sales_opportunities").select("*, salons(salon_name)")
+        role = current_user.get("role")
+        if role == "executive":
+            query = query.eq("executive_id", str(current_user["id"]))
+        elif role == "manager":
+            allowed_exec_ids = get_manager_executive_ids(db, str(current_user["id"]))
+            if not allowed_exec_ids:
+                return []
+            query = query.in_("executive_id", allowed_exec_ids)
+
+        res = query.order("sales_date", desc=True).execute()
+        rows = res.data or []
+        formatted = []
+        for s in rows:
+            s_copy = {**s}
+            if isinstance(s.get("salons"), dict):
+                s_copy["salon_name"] = s["salons"].get("salon_name", "Salon Outlet")
+            formatted.append(s_copy)
+        return formatted
     except Exception:
         pass
 

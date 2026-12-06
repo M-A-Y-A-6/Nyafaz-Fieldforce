@@ -2,22 +2,32 @@ from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, EmailStr, Field
 from fastapi import APIRouter, HTTPException, status, Depends
 from app.database import get_supabase
-from app.security import get_current_user, require_manager, get_password_hash
+from app.dependencies import require_manager
 from app.config import settings
+from app.utils.user_provisioning import provision_user_account
 
 router = APIRouter()
 
 class CreateExecutiveRequest(BaseModel):
     full_name: str
     email: EmailStr
-    password: str
+    manager_id: Optional[str] = None
 
-class ExecutiveCreatedResponse(BaseModel):
+class ExecutiveUserPayload(BaseModel):
     id: str
     full_name: str
     email: str
     role: str
+    manager_id: Optional[str] = None
+    manager_name: Optional[str] = None
+    must_change_password: bool = True
     created_at: Optional[str] = None
+
+class ExecutiveCreatedResponse(BaseModel):
+    user: ExecutiveUserPayload
+    email_sent: bool
+    temp_password: Optional[str] = None
+    email_error: Optional[str] = None
 
 class ExecutivePerformanceResponse(BaseModel):
     id: str
@@ -25,6 +35,7 @@ class ExecutivePerformanceResponse(BaseModel):
     name: Optional[str] = None  # Frontend convenience alias
     email: str
     role: str
+    manager_id: Optional[str] = None
     created_at: Optional[str] = None
     assigned_visits: int = 0
     pending_visits: int = 0
@@ -48,10 +59,14 @@ async def list_executives(
     """
     db = get_supabase()
     try:
-        # Fetch all executive users ordered by full_name
-        users_res = db.table("users").select(
-            "id, full_name, email, role, created_at"
-        ).eq("role", "executive").order("full_name").execute()
+        # Fetch executive users ordered by full_name; scope managers to their assigned team
+        query = db.table("users").select(
+            "id, full_name, email, role, manager_id, created_at"
+        ).eq("role", "executive")
+        if current_user.get("role") == "manager":
+            query = query.eq("manager_id", str(current_user["id"]))
+
+        users_res = query.order("full_name").execute()
         executives = users_res.data or []
 
         if not executives:
@@ -89,11 +104,11 @@ async def list_executives(
                 if count >= settings.DAILY_ASSIGNMENT_LIMIT
             ])
             
-            # Count conversions from sales_opportunities and/or salons with lead_status 'Converted'
+            # Count conversions from sales_opportunities and/or salons with lead_status 'Converted' or 'Completed'
             sales_conversions = len([s for s in sales if str(s.get("executive_id")) == exec_id])
             salon_conversions = len([
                 s for s in salons
-                if str(s.get("assigned_executive_id")) == exec_id and s.get("lead_status") == "Converted"
+                if str(s.get("assigned_executive_id")) == exec_id and s.get("lead_status") in ["Converted", "Completed"]
             ])
             conversions_count = max(sales_conversions, salon_conversions)
 
@@ -104,6 +119,7 @@ async def list_executives(
                     name=exec_user["full_name"],
                     email=exec_user["email"],
                     role=exec_user["role"],
+                    manager_id=str(exec_user["manager_id"]) if exec_user.get("manager_id") else None,
                     created_at=str(exec_user.get("created_at") or ""),
                     assigned_visits=assigned_count,
                     pending_visits=pending_count,
@@ -123,6 +139,7 @@ async def list_executives(
 @router.post(
     "/executives",
     response_model=ExecutiveCreatedResponse,
+    response_model_exclude_none=True,
     status_code=status.HTTP_201_CREATED
 )
 async def create_executive(
@@ -130,70 +147,31 @@ async def create_executive(
     current_user: Dict[str, Any] = Depends(require_manager)
 ):
     """
-    Creates a new Sales Executive user with a hashed password and role='executive'.
-    - Validates email is unique (returns 400 with 'An account with this email already exists.')
-    - Hashes password using bcrypt
-    - Inserts record into users table
-    - Returns HTTP 201 with { id, full_name, email, role, created_at }
-    Protected by manager role.
+    Creates a new Sales Executive account with an auto-generated 10-character
+    temporary password, must_change_password=True, and live SMTP onboarding email dispatch.
+    - Allowed for both 'manager' and 'admin' roles via require_manager.
+    - Automatically assigns manager_id = current_user['id'] when called by a manager.
+    - Accepts optional manager_id when called by an admin.
+    - Omits temp_password from JSON response when email_sent=True (returns it only if email_sent=False).
     """
-    clean_name = request.full_name.strip()
-    clean_email = request.email.lower().strip()
+    target_manager_id = (
+        str(current_user["id"])
+        if current_user.get("role") == "manager"
+        else request.manager_id
+    )
 
-    if not clean_name:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Full name cannot be empty."
-        )
-    if not request.password or len(request.password) < 6:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 6 characters long."
-        )
+    result = provision_user_account(
+        db=get_supabase(),
+        full_name=request.full_name,
+        email=request.email,
+        role="executive",
+        manager_id=target_manager_id,
+        email_role_label="Sales Executive",
+    )
 
-    db = get_supabase()
-    try:
-        # Check if email is already registered in users table
-        existing_res = db.table("users").select("id").eq("email", clean_email).execute()
-        if existing_res.data and len(existing_res.data) > 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="An account with this email already exists."
-            )
-
-        hashed_password = get_password_hash(request.password)
-        new_user_data = {
-            "full_name": clean_name,
-            "email": clean_email,
-            "password_hash": hashed_password,
-            "role": "executive"
-        }
-
-        insert_res = db.table("users").insert(new_user_data).execute()
-        if not insert_res.data or len(insert_res.data) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to insert user record into database."
-            )
-
-        created = insert_res.data[0]
-        return ExecutiveCreatedResponse(
-            id=str(created["id"]),
-            full_name=created["full_name"],
-            email=created["email"],
-            role=created["role"],
-            created_at=str(created.get("created_at") or "")
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        err_msg = str(e).lower()
-        if "duplicate" in err_msg or "unique" in err_msg or "23505" in err_msg:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="An account with this email already exists."
-            )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error creating executive: {str(e)}"
-        )
+    return ExecutiveCreatedResponse(
+        user=ExecutiveUserPayload(**result["user"]),
+        email_sent=result["email_sent"],
+        temp_password=result.get("temp_password"),
+        email_error=result.get("email_error"),
+    )

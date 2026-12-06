@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
-from app.routers import auth, users, salons, visits, sales, dashboard
+from app.routers import auth, users, salons, visits, sales, dashboard, admin
 
 app = FastAPI(
     title="Nyafaz FieldForce API",
@@ -41,6 +41,7 @@ app.add_middleware(
 
 # Wire Routers
 app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
+app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
 app.include_router(users.router, prefix="/api/users", tags=["Users & Performance"])
 app.include_router(salons.router, prefix="/api/salons", tags=["Salons"])
 app.include_router(visits.router, prefix="/api/visits", tags=["Visits"])

@@ -37,6 +37,8 @@ export const DemoStoreProvider = ({ children }) => {
   const [sales, setSales] = useState(INITIAL_SALES);
   const [dailyAssignmentLimit, setDailyAssignmentLimit] = useState(3);
   const [dashboardSummary, setDashboardSummary] = useState(null);
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [adminAnalytics, setAdminAnalytics] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
 
   // 3. Toast Notifications
@@ -154,6 +156,7 @@ export const DemoStoreProvider = ({ children }) => {
   // Login via Role (Quick Switcher with Seeded Demo Credentials)
   const loginAsRole = async (role) => {
     const credentials = {
+      admin: { email: 'admin@nyafaz-demo.com', password: 'admin123' },
       manager: { email: 'manager@nyafaz-demo.com', password: 'Demo@123' },
       executive: { email: 'priya@nyafaz-demo.com', password: 'Demo@123' }
     };
@@ -205,7 +208,153 @@ export const DemoStoreProvider = ({ children }) => {
     localStorage.removeItem(STORAGE_KEYS.LEGACY_TOKEN);
     localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
     setCurrentUser(null);
+    setAdminUsers([]);
+    setAdminAnalytics(null);
     showToast(`Goodbye ${prevName}. Logged out successfully.`, 'info');
+  };
+
+  // Forced / Personal Password Update (POST /api/auth/set-password)
+  const setPersonalPassword = async (newPassword) => {
+    try {
+      setIsLoading(true);
+      const res = await api.post('/auth/set-password', {
+        new_password: newPassword
+      });
+      const updatedUser = {
+        ...res.data,
+        name: res.data.full_name || res.data.name,
+        must_change_password: false
+      };
+      setCurrentUser(updatedUser);
+      localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(updatedUser));
+      showToast('Password updated successfully! Welcome to your portal.', 'success');
+      await refreshAllData();
+      return { success: true, user: updatedUser };
+    } catch (err) {
+      const errMsg = err.response?.data?.detail || err.message || 'Failed to update password';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Admin: Fetch All Users (GET /api/admin/users)
+  const fetchAdminUsers = useCallback(async () => {
+    try {
+      const res = await api.get('/admin/users');
+      const data = Array.isArray(res.data) ? res.data : [];
+      setAdminUsers(data);
+      return { success: true, data };
+    } catch (err) {
+      const errMsg = err.response?.data?.detail || err.message || 'Failed to fetch users';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  }, [showToast]);
+
+  // Admin: Fetch Organization Analytics (GET /api/admin/analytics)
+  const fetchAdminAnalytics = useCallback(async () => {
+    try {
+      const res = await api.get('/admin/analytics');
+      setAdminAnalytics(res.data);
+      return { success: true, data: res.data };
+    } catch (err) {
+      const errMsg = err.response?.data?.detail || err.message || 'Failed to fetch admin analytics';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  }, [showToast]);
+
+  // Admin: Create Manager or Executive (POST /api/admin/users)
+  const createAdminUser = async ({ full_name, email, role, manager_id }) => {
+    try {
+      setIsLoading(true);
+      const res = await api.post('/admin/users', {
+        full_name: full_name.trim(),
+        email: email.trim().toLowerCase(),
+        role,
+        manager_id: role === 'executive' && manager_id ? manager_id : null
+      });
+      await fetchAdminUsers();
+      showToast(
+        res.data?.email_sent
+          ? `Onboarding email sent to ${res.data?.user?.email}!`
+          : `User "${res.data?.user?.full_name}" created (email delivery failed — share fallback password).`,
+        res.data?.email_sent ? 'success' : 'info'
+      );
+      return { success: true, ...res.data };
+    } catch (err) {
+      const errMsg = err.response?.data?.detail || err.message || 'Failed to create user';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Admin: Assign or Reassign Executive's Manager (PATCH /api/admin/users/{id}/assign-manager)
+  const assignExecutiveManager = async (userId, managerId) => {
+    try {
+      setIsLoading(true);
+      const res = await api.patch(`/admin/users/${userId}/assign-manager`, {
+        manager_id: managerId || null
+      });
+      await fetchAdminUsers();
+      showToast(
+        managerId
+          ? `Assigned "${res.data?.full_name}" to ${res.data?.manager_name || 'manager'}.`
+          : `Unassigned "${res.data?.full_name}" from manager.`,
+        'success'
+      );
+      return { success: true, user: res.data };
+    } catch (err) {
+      const errMsg = err.response?.data?.detail || err.message || 'Failed to assign manager';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Admin: Reset User Password (PATCH /api/admin/users/{id}/reset-password)
+  const resetAdminUserPassword = async (userId, newPassword = null) => {
+    try {
+      setIsLoading(true);
+      const payload = newPassword ? { new_password: newPassword } : {};
+      const res = await api.patch(`/admin/users/${userId}/reset-password`, payload);
+      await fetchAdminUsers();
+      showToast(
+        res.data?.email_sent
+          ? 'Password reset email sent successfully.'
+          : 'Password reset, but email delivery failed — share fallback password.',
+        res.data?.email_sent ? 'success' : 'info'
+      );
+      return { success: true, ...res.data };
+    } catch (err) {
+      const errMsg = err.response?.data?.detail || err.message || 'Failed to reset password';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Admin: Delete User (DELETE /api/admin/users/{id})
+  const deleteAdminUser = async (userId) => {
+    try {
+      setIsLoading(true);
+      const res = await api.delete(`/admin/users/${userId}`);
+      await fetchAdminUsers();
+      showToast('User deleted successfully.', 'info');
+      return { success: true, ...res.data };
+    } catch (err) {
+      const errMsg = err.response?.data?.detail || err.message || 'Failed to delete user';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   // Onboard New Sales Executive (POST /api/users/executives)
@@ -213,19 +362,31 @@ export const DemoStoreProvider = ({ children }) => {
     try {
       setIsLoading(true);
       const res = await api.post('/users/executives', {
-        full_name: executiveData.name || executiveData.full_name,
-        email: executiveData.email,
-        password: executiveData.password || 'Demo@123'
+        full_name: (executiveData.name || executiveData.full_name || '').trim(),
+        email: (executiveData.email || '').trim().toLowerCase()
       });
 
+      const createdUser = res.data?.user || res.data;
       const newExec = {
-        ...res.data,
-        name: res.data.full_name || res.data.name
+        ...createdUser,
+        name: createdUser.full_name || createdUser.name
       };
 
       await refreshAllData();
-      showToast(`Executive "${newExec.name}" onboarded successfully!`, 'success');
-      return { success: true, user: newExec };
+      const emailSent = Boolean(res.data?.email_sent);
+      showToast(
+        emailSent
+          ? `Onboarding email sent to ${newExec.email}!`
+          : `Executive "${newExec.name}" created (email delivery failed — share fallback password).`,
+        emailSent ? 'success' : 'info'
+      );
+      return {
+        success: true,
+        user: newExec,
+        temp_password: res.data?.temp_password,
+        email_sent: emailSent,
+        email_error: res.data?.email_error
+      };
     } catch (err) {
       const errMsg = err.response?.data?.detail || err.message || 'Failed to create executive';
       showToast(errMsg, 'error');
@@ -448,12 +609,21 @@ export const DemoStoreProvider = ({ children }) => {
         sales,
         dailyAssignmentLimit,
         dashboardSummary,
+        adminUsers,
+        adminAnalytics,
         isLoading,
         toast,
         // Actions
         loginAsRole,
         loginWithCredentials,
         logout,
+        setPersonalPassword,
+        fetchAdminUsers,
+        fetchAdminAnalytics,
+        createAdminUser,
+        assignExecutiveManager,
+        resetAdminUserPassword,
+        deleteAdminUser,
         addExecutive,
         assignSalonTask,
         createAndAssignSalonTask,

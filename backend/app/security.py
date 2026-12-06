@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import secrets
+import string
 from typing import Optional, Dict, Any
 import jwt
 from passlib.context import CryptContext
@@ -21,19 +23,45 @@ def get_password_hash(password: str) -> str:
     """Generates a bcrypt hash for a given password."""
     return pwd_context.hash(password)
 
-def create_access_token(user_id: str, role: str, expires_delta: Optional[timedelta] = None) -> str:
-    """Creates a signed JWT access token storing user_id in 'sub' and 'role'."""
+def generate_temp_password(length: int = 10) -> str:
+    """Generates a cryptographically secure random temporary password."""
+    upper = string.ascii_uppercase
+    lower = string.ascii_lowercase
+    digits = string.digits
+    symbols = "@#$!%&*"
+    all_chars = upper + lower + digits + symbols
+
+    chars = [
+        secrets.choice(upper),
+        secrets.choice(lower),
+        secrets.choice(digits),
+        secrets.choice(symbols),
+    ] + [secrets.choice(all_chars) for _ in range(max(length - 4, 0))]
+
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
+
+def create_access_token(
+    user_id: str,
+    role: str,
+    expires_delta: Optional[timedelta] = None,
+    must_change_password: bool = False,
+    manager_id: Optional[str] = None,
+) -> str:
+    """Creates a signed JWT access token storing user claims."""
     now = datetime.now(timezone.utc)
     if expires_delta:
         expire = now + expires_delta
     else:
         expire = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    
+
     payload = {
         "sub": str(user_id),
         "role": role,
+        "must_change_password": bool(must_change_password),
+        "manager_id": str(manager_id) if manager_id else None,
         "iat": int(now.timestamp()),
-        "exp": int(expire.timestamp())
+        "exp": int(expire.timestamp()),
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
@@ -58,7 +86,7 @@ async def get_current_user(
             detail="Authentication credentials were not provided",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     token = credentials.credentials
     payload = decode_access_token(token)
     if not payload or not payload.get("sub"):
@@ -67,20 +95,24 @@ async def get_current_user(
             detail="Invalid or expired access token",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     user_id = payload.get("sub")
 
     # Fetch user profile from Supabase
     try:
         db = get_supabase()
-        response = db.table("users").select("id, full_name, email, role, created_at").eq("id", user_id).execute()
+        response = db.table("users").select(
+            "id, full_name, email, role, manager_id, must_change_password, created_at"
+        ).eq("id", user_id).execute()
         if not response.data or len(response.data) == 0:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User associated with this token no longer exists",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        return response.data[0]
+        user_row = response.data[0]
+        user_row["must_change_password"] = bool(user_row.get("must_change_password", False))
+        return user_row
     except HTTPException:
         raise
     except Exception as e:
@@ -93,10 +125,21 @@ async def get_current_user(
 async def require_manager(
     current_user: Dict[str, Any] = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """FastAPI dependency to enforce that the authenticated user has the 'manager' role."""
-    if current_user.get("role") != "manager":
+    """FastAPI dependency allowing access to 'manager' and 'admin' roles."""
+    if current_user.get("role") not in ("manager", "admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access forbidden: Manager privileges required"
+            detail="Access forbidden: Manager or Admin privileges required"
+        )
+    return current_user
+
+async def require_admin(
+    current_user: Dict[str, Any] = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """FastAPI dependency enforcing that the authenticated user has the 'admin' role."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access forbidden: Admin privileges required"
         )
     return current_user

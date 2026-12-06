@@ -4,6 +4,10 @@ import { DemoStoreProvider, useDemoStore } from './context/DemoStoreContext';
 import AppShell from './components/AppShell';
 import Login from './pages/Login';
 
+// Admin Screens
+import AdminDashboard from './pages/admin/AdminDashboard';
+import AdminUsers from './pages/admin/AdminUsers';
+
 // Manager Screens
 import ManagerDashboard from './pages/manager/ManagerDashboard';
 import SalesExecutives from './pages/manager/SalesExecutives';
@@ -14,6 +18,12 @@ import SalonsReports from './pages/manager/SalonsReports';
 import ExecutiveCalendar from './pages/executive/ExecutiveCalendar';
 import DailyTasks from './pages/executive/DailyTasks';
 
+const getDefaultRouteForRole = (role) => {
+  if (role === 'admin') return '/admin/dashboard';
+  if (role === 'manager') return '/manager/dashboard';
+  return '/executive/calendar';
+};
+
 // Protected layout wrapper
 function ProtectedRoute({ allowedRole, children }) {
   const { currentUser } = useDemoStore();
@@ -22,12 +32,7 @@ function ProtectedRoute({ allowedRole, children }) {
   }
   // Role mismatch redirect
   if (allowedRole && currentUser.role !== allowedRole) {
-    return (
-      <Navigate
-        to={currentUser.role === 'manager' ? '/manager/dashboard' : '/executive/calendar'}
-        replace
-      />
-    );
+    return <Navigate to={getDefaultRouteForRole(currentUser.role)} replace />;
   }
   return <AppShell>{children}</AppShell>;
 }
@@ -40,7 +45,29 @@ export default function App() {
           {/* Public & Session Entry - Default page is always Login */}
           <Route path="/" element={<Navigate to="/login" replace />} />
           <Route path="/login" element={<Login />} />
-          
+
+          {/* Admin Routes */}
+          <Route
+            path="/admin"
+            element={<Navigate to="/admin/dashboard" replace />}
+          />
+          <Route
+            path="/admin/dashboard"
+            element={
+              <ProtectedRoute allowedRole="admin">
+                <AdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/users"
+            element={
+              <ProtectedRoute allowedRole="admin">
+                <AdminUsers />
+              </ProtectedRoute>
+            }
+          />
+
           {/* Sales Manager Routes */}
           <Route
             path="/manager"

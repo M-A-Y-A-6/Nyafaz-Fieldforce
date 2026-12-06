@@ -3,7 +3,7 @@ from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field, field_validator
 from fastapi import APIRouter, HTTPException, status, Depends
 from app.database import get_supabase
-from app.security import get_current_user
+from app.dependencies import get_current_user, get_manager_executive_ids
 
 router = APIRouter()
 
@@ -61,6 +61,15 @@ async def get_salons(current_user: Dict[str, Any] = Depends(get_current_user)):
         db = get_supabase()
         salons_res = db.table("salons").select("*").order("created_at", desc=True).execute()
         salons = salons_res.data or []
+
+        if current_user.get("role") == "manager":
+            allowed_exec_ids = set(get_manager_executive_ids(db, str(current_user["id"])))
+            if not allowed_exec_ids:
+                return []
+            salons = [
+                s for s in salons
+                if str(s.get("assigned_executive_id") or "") in allowed_exec_ids
+            ]
 
         if not salons:
             return []

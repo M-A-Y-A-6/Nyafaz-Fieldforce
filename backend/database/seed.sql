@@ -8,36 +8,53 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- -----------------------------------------------------------------------------
 -- 1. SEED USERS
--- 1 Manager & 2 Sales Executives
--- Password for all demo accounts: Demo@123 (hashed via bcrypt bf)
+-- 1 Admin, 1 Manager & 2 Sales Executives (assigned to Aarav Menon)
+-- Password for demo Manager/Executives: Demo@123 | Admin: admin123
 -- -----------------------------------------------------------------------------
-INSERT INTO users (id, full_name, email, password_hash, role)
+INSERT INTO users (id, full_name, email, password_hash, role, manager_id, must_change_password)
 VALUES
+    (
+        'a0000000-0000-0000-0000-000000000000',
+        'System Admin',
+        'admin@nyafaz-demo.com',
+        crypt('admin123', gen_salt('bf')),
+        'admin',
+        NULL,
+        FALSE
+    ),
     (
         'a0000000-0000-0000-0000-000000000001',
         'Aarav Menon',
         'manager@nyafaz-demo.com',
         crypt('Demo@123', gen_salt('bf')),
-        'manager'
+        'manager',
+        NULL,
+        FALSE
     ),
     (
         'a0000000-0000-0000-0000-000000000002',
         'Priya Nair',
         'priya@nyafaz-demo.com',
         crypt('Demo@123', gen_salt('bf')),
-        'executive'
+        'executive',
+        'a0000000-0000-0000-0000-000000000001',
+        FALSE
     ),
     (
         'a0000000-0000-0000-0000-000000000003',
         'Rohan Verma',
         'rohan@nyafaz-demo.com',
         crypt('Demo@123', gen_salt('bf')),
-        'executive'
+        'executive',
+        'a0000000-0000-0000-0000-000000000001',
+        FALSE
     )
 ON CONFLICT (email) DO UPDATE SET
     full_name = EXCLUDED.full_name,
     password_hash = EXCLUDED.password_hash,
-    role = EXCLUDED.role;
+    role = EXCLUDED.role,
+    manager_id = EXCLUDED.manager_id,
+    must_change_password = EXCLUDED.must_change_password;
 
 -- -----------------------------------------------------------------------------
 -- 2. SEED SALONS

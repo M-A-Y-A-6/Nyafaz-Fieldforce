@@ -3,7 +3,7 @@ from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field, field_validator
 from fastapi import APIRouter, HTTPException, status, Depends
 from app.database import get_supabase
-from app.security import get_current_user, require_manager
+from app.dependencies import get_current_user, require_manager, get_manager_executive_ids
 from app.config import settings
 
 router = APIRouter()
@@ -74,8 +74,19 @@ async def get_visits(
     try:
         db = get_supabase()
         query = db.table("visits").select("*, salons(*), users(full_name)")
-        if current_user.get("role") == "executive":
+        role = current_user.get("role")
+        if role == "executive":
             query = query.eq("executive_id", current_user["id"])
+        elif role == "manager":
+            allowed_exec_ids = get_manager_executive_ids(db, str(current_user["id"]))
+            if not allowed_exec_ids:
+                return []
+            if executive_id:
+                if str(executive_id) not in allowed_exec_ids:
+                    return []
+                query = query.eq("executive_id", executive_id)
+            else:
+                query = query.in_("executive_id", allowed_exec_ids)
         elif executive_id:
             query = query.eq("executive_id", executive_id)
 
@@ -195,7 +206,7 @@ async def allocate_visit(
     db = get_supabase()
 
     # 1. Validate executive existence
-    exec_res = db.table("users").select("id, full_name, role").eq("id", request.executive_id).execute()
+    exec_res = db.table("users").select("id, full_name, role, manager_id").eq("id", request.executive_id).execute()
     if not exec_res.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -206,6 +217,14 @@ async def allocate_visit(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"User '{executive.get('full_name')}' is not a sales executive."
+        )
+    if (
+        current_user.get("role") == "manager"
+        and str(executive.get("manager_id") or "") != str(current_user["id"])
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only allocate tasks to sales executives assigned to you."
         )
 
     # 2. Check existing visit count for this executive on this date

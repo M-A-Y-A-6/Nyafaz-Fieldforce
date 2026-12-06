@@ -8,14 +8,16 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- -----------------------------------------------------------------------------
 -- 1. USERS TABLE
--- Stores credentials and roles for Sales Managers and Sales Executives
+-- Stores credentials, hierarchy (manager_id), and roles (admin, manager, executive)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     full_name TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('manager', 'executive')),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'executive')),
+    manager_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -109,6 +111,7 @@ CREATE TABLE IF NOT EXISTS sales_opportunities (
 -- -----------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+CREATE INDEX IF NOT EXISTS idx_users_manager_id ON users(manager_id);
 
 CREATE INDEX IF NOT EXISTS idx_salons_lead_status ON salons(lead_status);
 CREATE INDEX IF NOT EXISTS idx_salons_assigned_executive_id ON salons(assigned_executive_id);

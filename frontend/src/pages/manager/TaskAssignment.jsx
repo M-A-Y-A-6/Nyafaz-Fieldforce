@@ -10,7 +10,7 @@ import {
   ShieldAlert
 } from 'lucide-react';
 import { useDemoStore } from '../../context/DemoStoreContext';
-import ExecutiveScheduleModal from '../../components/manager/ExecutiveScheduleModal';
+import SalespersonScheduleModal from '../../components/manager/SalespersonScheduleModal';
 import { formatAddress } from '../../utils/address';
 
 export default function TaskAssignment() {
@@ -451,9 +451,9 @@ export default function TaskAssignment() {
         </form>
       </div>
 
-      {/* Executive Schedule Drawer / Modal */}
+      {/* Salesperson Calendar Pop-Up Modal */}
       {selectedExec && (
-        <ExecutiveScheduleModal
+        <SalespersonScheduleModal
           isOpen={isScheduleModalOpen}
           onClose={() => setIsScheduleModalOpen(false)}
           executive={selectedExec}

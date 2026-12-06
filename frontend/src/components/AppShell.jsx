@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   Building2,
+  BarChart3,
   Calendar,
   CheckSquare,
   Users,
@@ -12,6 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { useDemoStore } from '../context/DemoStoreContext';
+import SetPasswordModal from './SetPasswordModal';
 
 export default function AppShell({ children }) {
   const navigate = useNavigate();
@@ -53,9 +55,14 @@ export default function AppShell({ children }) {
     );
   }
 
+  const isAdmin = currentUser.role === 'admin';
   const isManager = currentUser.role === 'manager';
 
-  // Strictly limited tabs:
+  const adminTabs = [
+    { name: 'Analytics Overview', path: '/admin/dashboard', icon: BarChart3 },
+    { name: 'User & Team Management', path: '/admin/users', icon: Users }
+  ];
+
   // Executive: ONLY Calendar and Daily Tasks
   const executiveTabs = [
     { name: 'Calendar', path: '/executive/calendar', icon: Calendar },
@@ -70,7 +77,18 @@ export default function AppShell({ children }) {
     { name: 'Salons', path: '/manager/salons', icon: Store }
   ];
 
-  const tabs = isManager ? managerTabs : executiveTabs;
+  const tabs = isAdmin ? adminTabs : isManager ? managerTabs : executiveTabs;
+  const homePath = isAdmin
+    ? '/admin/dashboard'
+    : isManager
+      ? '/manager/dashboard'
+      : '/executive/calendar';
+  const menuTitle = isAdmin ? 'Admin Menu' : isManager ? 'Manager Menu' : 'Executive Menu';
+  const roleSubtitle = isAdmin
+    ? 'Administrator'
+    : isManager
+      ? 'Sales Manager'
+      : 'Sales Executive';
 
   const handleLogout = () => {
     logout();
@@ -80,7 +98,7 @@ export default function AppShell({ children }) {
   const navLinks = (
     <nav className="space-y-1">
       <div className="px-3 pb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-        {isManager ? 'Manager Menu' : 'Executive Menu'}
+        {menuTitle}
       </div>
       {tabs.map((tab) => {
         const Icon = tab.icon;
@@ -104,6 +122,8 @@ export default function AppShell({ children }) {
     </nav>
   );
 
+  const mustChangePassword = Boolean(currentUser.must_change_password);
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
 
@@ -125,7 +145,7 @@ export default function AppShell({ children }) {
 
             {/* Logo & Brand */}
             <div
-              onClick={() => navigate(isManager ? '/manager/dashboard' : '/executive/calendar')}
+              onClick={() => navigate(homePath)}
               className="flex items-center gap-2.5 cursor-pointer select-none"
             >
               <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-bold text-sm shadow-xs">
@@ -141,10 +161,10 @@ export default function AppShell({ children }) {
           <div className="flex items-center gap-3 sm:gap-4">
             <div className="text-right">
               <div className="text-xs sm:text-sm font-semibold text-slate-900 leading-tight">
-                {currentUser.name}
+                {currentUser.name || currentUser.full_name}
               </div>
               <div className="text-[10px] text-slate-500 font-medium capitalize">
-                {isManager ? 'Sales Manager' : 'Sales Executive'}
+                {roleSubtitle}
               </div>
             </div>
 
@@ -210,11 +230,19 @@ export default function AppShell({ children }) {
         {/* Main Content Area */}
         <main className="flex-1 md:pl-60 min-w-0">
           <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">
-            {children}
+            {mustChangePassword ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
+                Password setup required before accessing portal content.
+              </div>
+            ) : (
+              children
+            )}
           </div>
         </main>
       </div>
 
+      {/* Uncloseable Forced Password Setup Modal */}
+      {mustChangePassword && <SetPasswordModal />}
     </div>
   );
 }
