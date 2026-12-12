@@ -12,6 +12,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useDemoStore } from '../../context/DemoStoreContext';
+import GpsStatusBadge from '../GpsStatusBadge';
 import { formatAddress } from '../../utils/address';
 import {
   formatDate,
@@ -19,6 +20,7 @@ import {
   formatVisitScheduleTime,
   getVisitTimeString
 } from '../../utils/dateTime';
+import { extractGpsInfo } from '../../utils/gps';
 
 const toLocalDateString = (d) => {
   const year = d.getFullYear();
@@ -543,18 +545,45 @@ export default function SalespersonScheduleModal({
                         </span>
                       </div>
 
-                      <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                        <span className="inline-flex items-center gap-1 font-medium">
-                          <Clock className="w-3.5 h-3.5 text-slate-400" />
-                          <span>
-                            {v.check_in_time
-                              ? `Check-in: ${formatTime(v.check_in_time)}`
-                              : formatVisitScheduleTime(v)}
+                      <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                          <span className="inline-flex items-center gap-1 font-medium">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            <span>
+                              {v.check_in_time
+                                ? `Check-in: ${formatTime(v.check_in_time)}`
+                                : formatVisitScheduleTime(v)}
+                            </span>
                           </span>
-                        </span>
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                          {v.visit_type} Visit
-                        </span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            {v.visit_type} Visit
+                          </span>
+                        </div>
+                        {(() => {
+                          const checkInGps = extractGpsInfo(v, 'check_in');
+                          const checkOutGps = extractGpsInfo(v, 'check_out');
+                          if (!checkInGps && !checkOutGps) return null;
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {checkInGps && (
+                                <GpsStatusBadge
+                                  labelPrefix="In:"
+                                  gpsVerified={checkInGps.gpsVerified}
+                                  lat={checkInGps.lat}
+                                  lng={checkInGps.lng}
+                                />
+                              )}
+                              {checkOutGps && (
+                                <GpsStatusBadge
+                                  labelPrefix="Out:"
+                                  gpsVerified={checkOutGps.gpsVerified}
+                                  lat={checkOutGps.lat}
+                                  lng={checkOutGps.lng}
+                                />
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {(v.feedback?.notes || (typeof v.feedback === 'string' && v.feedback)) && (

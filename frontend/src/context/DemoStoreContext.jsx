@@ -441,6 +441,25 @@ export const DemoStoreProvider = ({ children }) => {
   // Alias for backward compatibility
   const createAndAssignSalonTask = assignSalonTask;
 
+  // Shared GPS payload builder for check-in / check-out
+  const buildGpsPayload = (coords, nowTime, nowDate) => {
+    const resolvedLat = coords?.latitude ?? coords?.lat ?? null;
+    const resolvedLng = coords?.longitude ?? coords?.lng ?? null;
+    const hasCoords = resolvedLat != null && resolvedLng != null;
+    const isVerified = Boolean(hasCoords && coords?.gps_verified !== false);
+
+    return {
+      lat: resolvedLat,
+      lng: resolvedLng,
+      latitude: resolvedLat,
+      longitude: resolvedLng,
+      gps_verified: isVerified,
+      time: coords?.time || nowTime,
+      date: coords?.date || nowDate,
+      status_text: isVerified ? 'GPS Verified' : 'GPS Unavailable'
+    };
+  };
+
   // Check In to a Visit (POST /api/visits/{id}/check-in)
   const checkInVisit = async (visitId, coords = null) => {
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -448,17 +467,16 @@ export const DemoStoreProvider = ({ children }) => {
 
     try {
       setIsLoading(true);
-      const payload = {
-        lat: coords?.lat ?? null,
-        lng: coords?.lng ?? null,
-        time: coords?.time || nowTime,
-        date: coords?.date || nowDate,
-        status_text: coords?.status_text || (coords?.lat != null ? 'GPS Verified' : 'GPS Unavailable')
-      };
+      const payload = buildGpsPayload(coords, nowTime, nowDate);
 
       const res = await api.post(`/visits/${visitId}/check-in`, payload);
       await refreshAllData();
-      showToast(`Checked in at ${nowTime}! (${payload.status_text})`, 'success');
+      showToast(
+        payload.gps_verified
+          ? `Checked in at ${nowTime} (GPS Verified).`
+          : `Checked in at ${nowTime} without GPS verification.`,
+        payload.gps_verified ? 'success' : 'info'
+      );
       return res.data;
     } catch (err) {
       const errMsg = err.response?.data?.detail || err.message || 'Check-in failed';
@@ -477,11 +495,7 @@ export const DemoStoreProvider = ({ children }) => {
     try {
       setIsLoading(true);
       const payload = {
-        lat: coords?.lat ?? null,
-        lng: coords?.lng ?? null,
-        time: coords?.time || nowTime,
-        date: coords?.date || nowDate,
-        status_text: coords?.status_text || (coords?.lat != null ? 'GPS Verified' : 'GPS Unavailable'),
+        ...buildGpsPayload(coords, nowTime, nowDate),
         follow_up_date: feedbackData.follow_up_date || null,
         feedback: {
           visit_outcome: feedbackData.visit_outcome || 'Successful',
@@ -495,7 +509,12 @@ export const DemoStoreProvider = ({ children }) => {
 
       const res = await api.post(`/visits/${visitId}/check-out`, payload);
       await refreshAllData();
-      showToast('Visit checkout recorded with feedback!', 'success');
+      showToast(
+        payload.gps_verified
+          ? 'Visit checkout recorded (GPS Verified)!'
+          : 'Visit checkout recorded without GPS verification.',
+        payload.gps_verified ? 'success' : 'info'
+      );
       return { success: true, ...(res.data || {}) };
     } catch (err) {
       const errMsg = err.response?.data?.detail || err.message || 'Checkout failed';

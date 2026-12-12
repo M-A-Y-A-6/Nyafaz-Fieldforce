@@ -14,8 +14,10 @@ import {
   FileText
 } from 'lucide-react';
 import { useDemoStore } from '../../context/DemoStoreContext';
+import GpsStatusBadge from '../../components/GpsStatusBadge';
 import { formatAddress } from '../../utils/address';
 import { formatTime, formatDate } from '../../utils/dateTime';
+import { extractGpsInfo } from '../../utils/gps';
 
 const STATUS_TABS = ['All', 'Visit Scheduled', 'Visited', 'Interested', 'Completed'];
 
@@ -356,29 +358,48 @@ export default function SalonsReports() {
                         </div>
                       )}
 
-                      {(salon.checkIn || salon.checkOut) && (
-                        <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-500 pt-2 border-t border-slate-200/70">
-                          {salon.checkIn && (
-                            <span className="flex items-center gap-1 font-medium text-slate-600">
-                              <Clock className="w-3 h-3 text-slate-400" />
-                              <span>Check-In: {formatTime(salon.checkIn.time || salon.check_in_time)}</span>
-                            </span>
-                          )}
-                          {salon.checkOut && (
-                            <span className="flex items-center gap-1 font-medium text-slate-600">
-                              <CheckCircle2 className="w-3 h-3 text-slate-400" />
-                              <span>Check-Out: {formatTime(salon.checkOut.time || salon.check_out_time)}</span>
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      {(() => {
+                        const checkInGps = extractGpsInfo(salon, 'check_in');
+                        const checkOutGps = extractGpsInfo(salon, 'check_out');
+                        if (!checkInGps && !checkOutGps) return null;
+                        return (
+                          <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-500 pt-2 border-t border-slate-200/70">
+                            {checkInGps && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="flex items-center gap-1 font-medium text-slate-600">
+                                  <Clock className="w-3 h-3 text-slate-400" />
+                                  <span>Check-In: {formatTime(checkInGps.time)}</span>
+                                </span>
+                                <GpsStatusBadge
+                                  gpsVerified={checkInGps.gpsVerified}
+                                  lat={checkInGps.lat}
+                                  lng={checkInGps.lng}
+                                />
+                              </div>
+                            )}
+                            {checkOutGps && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="flex items-center gap-1 font-medium text-slate-600">
+                                  <CheckCircle2 className="w-3 h-3 text-slate-400" />
+                                  <span>Check-Out: {formatTime(checkOutGps.time)}</span>
+                                </span>
+                                <GpsStatusBadge
+                                  gpsVerified={checkOutGps.gpsVerified}
+                                  lat={checkOutGps.lat}
+                                  lng={checkOutGps.lng}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </>
                   ) : (
-                    <div className="py-2 space-y-1 text-slate-500 text-xs">
+                    <div className="py-2 space-y-2 text-slate-500 text-xs">
                       <div className="flex items-center gap-2">
                         <Calendar className="w-3.5 h-3.5 text-indigo-500" />
                         <span className="font-semibold text-slate-800">
-                          Scheduled Task
+                          {salon.checkIn ? 'Visit In Progress' : 'Scheduled Task'}
                         </span>
                         {salon.scheduled_date && (
                           <span className="text-[11px] text-slate-500">
@@ -386,9 +407,29 @@ export default function SalonsReports() {
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-400">
-                        Visit pending completion by assigned Sales Executive.
-                      </p>
+                      {(() => {
+                        const checkInGps = extractGpsInfo(salon, 'check_in');
+                        if (!checkInGps) {
+                          return (
+                            <p className="text-[11px] text-slate-400">
+                              Visit pending completion by assigned Sales Executive.
+                            </p>
+                          );
+                        }
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] pt-1">
+                            <span className="flex items-center gap-1 font-medium text-slate-600">
+                              <Clock className="w-3 h-3 text-slate-400" />
+                              <span>Check-In: {formatTime(checkInGps.time)}</span>
+                            </span>
+                            <GpsStatusBadge
+                              gpsVerified={checkInGps.gpsVerified}
+                              lat={checkInGps.lat}
+                              lng={checkInGps.lng}
+                            />
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 

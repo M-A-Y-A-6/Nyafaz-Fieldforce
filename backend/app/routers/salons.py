@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, field_validator
 from fastapi import APIRouter, HTTPException, status, Depends
 from app.database import get_supabase
 from app.dependencies import get_current_user, get_manager_executive_ids
+from app.utils.gps import build_gps_event_payload
 
 router = APIRouter()
 
@@ -118,24 +119,22 @@ async def get_salons(current_user: Dict[str, Any] = Depends(get_current_user)):
                 }
 
             check_in_obj = None
-            if visit_for_feedback and (visit_for_feedback.get("check_in_time") or visit_for_feedback.get("check_in_lat")):
-                check_in_obj = {
-                    "time": str(visit_for_feedback.get("check_in_time") or ""),
-                    "lat": visit_for_feedback.get("check_in_lat"),
-                    "lng": visit_for_feedback.get("check_in_lng"),
-                    "gps_verified": visit_for_feedback.get("check_in_gps_verified", False),
-                    "status_text": "GPS Verified" if visit_for_feedback.get("check_in_gps_verified") else "GPS Unavailable"
-                }
+            if visit_for_feedback and (visit_for_feedback.get("check_in_time") or visit_for_feedback.get("check_in_lat") is not None):
+                check_in_obj = build_gps_event_payload(
+                    visit_for_feedback.get("check_in_time"),
+                    visit_for_feedback.get("check_in_lat"),
+                    visit_for_feedback.get("check_in_lng"),
+                    visit_for_feedback.get("check_in_gps_verified", False),
+                )
 
             check_out_obj = None
-            if visit_for_feedback and (visit_for_feedback.get("check_out_time") or visit_for_feedback.get("check_out_lat")):
-                check_out_obj = {
-                    "time": str(visit_for_feedback.get("check_out_time") or ""),
-                    "lat": visit_for_feedback.get("check_out_lat"),
-                    "lng": visit_for_feedback.get("check_out_lng"),
-                    "gps_verified": visit_for_feedback.get("check_out_gps_verified", False),
-                    "status_text": "GPS Verified" if visit_for_feedback.get("check_out_gps_verified") else "GPS Unavailable"
-                }
+            if visit_for_feedback and (visit_for_feedback.get("check_out_time") or visit_for_feedback.get("check_out_lat") is not None):
+                check_out_obj = build_gps_event_payload(
+                    visit_for_feedback.get("check_out_time"),
+                    visit_for_feedback.get("check_out_lat"),
+                    visit_for_feedback.get("check_out_lng"),
+                    visit_for_feedback.get("check_out_gps_verified", False),
+                )
 
             sale_record = sales_by_salon.get(salon_id)
             mapped_status = map_salon_lead_status(salon.get("lead_status"), bool(sale_record), assigned_exec_id)

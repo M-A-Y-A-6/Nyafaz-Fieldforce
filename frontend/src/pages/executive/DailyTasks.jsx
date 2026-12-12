@@ -7,51 +7,29 @@ import {
   MapPin,
   Clock,
   CheckCircle,
-  Lock,
-  DollarSign
+  DollarSign,
+  AlertTriangle,
+  X
 } from 'lucide-react';
 import { useDemoStore } from '../../context/DemoStoreContext';
 import { LEAD_STATUS_OPTIONS } from '../../data/mockData';
 import FeedbackModal from '../../components/executive/FeedbackModal';
 import SalesDetailsModal from '../../components/executive/SalesDetailsModal';
 import BookNextVisitModal from '../../components/executive/BookNextVisitModal';
+import GpsStatusBadge from '../../components/GpsStatusBadge';
 import { formatAddress } from '../../utils/address';
 import { formatTime, getVisitTimeString } from '../../utils/dateTime';
+import {
+  captureGpsPosition,
+  extractGpsInfo,
+  GPS_DENIED_WARNING
+} from '../../utils/gps';
 
 const toLocalDateString = (d) => {
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-};
-
-// Graceful GPS coordinate capture
-const captureGpsPosition = () => {
-  return new Promise((resolve) => {
-    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const dateStr = new Date().toISOString().split('T')[0];
-
-    if (!('geolocation' in navigator)) {
-      resolve({ lat: null, lng: null, time: timeStr, date: dateStr, status_text: 'GPS Unavailable' });
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        resolve({
-          lat: Number(pos.coords.latitude.toFixed(5)),
-          lng: Number(pos.coords.longitude.toFixed(5)),
-          time: timeStr,
-          date: dateStr,
-          status_text: 'GPS Verified'
-        });
-      },
-      () => {
-        resolve({ lat: null, lng: null, time: timeStr, date: dateStr, status_text: 'GPS Unavailable' });
-      },
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
-    );
-  });
 };
 
 export default function DailyTasks() {
@@ -81,6 +59,8 @@ export default function DailyTasks() {
   const [feedbackVisit, setFeedbackVisit] = useState(null);
   const [salesSalon, setSalesSalon] = useState(null);
   const [bookNextVisitTarget, setBookNextVisitTarget] = useState(null);
+  const [gpsWarning, setGpsWarning] = useState(null);
+  const [capturingVisitId, setCapturingVisitId] = useState(null);
 
   // Filter assigned salons for the executive on this day
   const assignedVisits = useMemo(() => {
@@ -143,21 +123,52 @@ export default function DailyTasks() {
 
   // Check-In Action
   const handleCheckIn = async (visit) => {
-    const coords = await captureGpsPosition();
-    await checkInVisit(visit.id, coords);
+    try {
+      setCapturingVisitId(visit.id);
+      const coords = await captureGpsPosition();
+      const res = await checkInVisit(visit.id, coords);
+      if (res) {
+        if (!coords.gps_verified) {
+          setGpsWarning({
+            salonName: visit.salon_name,
+            action: 'Check-In',
+            message: coords.warning || GPS_DENIED_WARNING
+          });
+        } else {
+          setGpsWarning(null);
+        }
+      }
+    } finally {
+      setCapturingVisitId(null);
+    }
   };
 
   // Check-Out Action: captures GPS and opens feedback modal
   const handleCheckOut = async (visit) => {
-    const coords = await captureGpsPosition();
-    setFeedbackVisit({ ...visit, capturedCoords: coords });
+    try {
+      setCapturingVisitId(visit.id);
+      const coords = await captureGpsPosition();
+      setFeedbackVisit({ ...visit, capturedCoords: coords });
+    } finally {
+      setCapturingVisitId(null);
+    }
   };
 
   // Feedback Submission
   const handleConfirmFeedback = async (feedbackData) => {
     if (!feedbackVisit) return { success: false };
-    const res = await checkOutWithFeedback(feedbackVisit.id, feedbackData, feedbackVisit.capturedCoords);
+    const coords = feedbackVisit.capturedCoords;
+    const res = await checkOutWithFeedback(feedbackVisit.id, feedbackData, coords);
     if (res && res.success !== false) {
+      if (!coords?.gps_verified) {
+        setGpsWarning({
+          salonName: feedbackVisit.salon_name,
+          action: 'Check-Out',
+          message: coords?.warning || GPS_DENIED_WARNING
+        });
+      } else {
+        setGpsWarning(null);
+      }
       setFeedbackVisit(null);
       return { success: true };
     }
@@ -230,6 +241,27 @@ export default function DailyTasks() {
         </div>
       </div>
 
+      {/* Inline GPS Permission Warning */}
+      {gpsWarning && (
+        <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl flex items-start justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">{gpsWarning.salonName} ({gpsWarning.action}): </span>
+              <span>{gpsWarning.message}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGpsWarning(null)}
+            className="p-1 text-amber-700 hover:bg-amber-100 rounded-lg cursor-pointer shrink-0"
+            aria-label="Dismiss GPS warning"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Salons List / Table */}
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
         {assignedVisits.length === 0 ? (
@@ -242,9 +274,9 @@ export default function DailyTasks() {
         ) : (
           <div className="divide-y divide-slate-200">
             {assignedVisits.map((item) => {
-              const isPending = item.status === 'Pending';
-              const isInProgress = item.status === 'In Progress';
-              const isCompleted = item.status === 'Completed';
+              const checkInGps = extractGpsInfo(item, 'check_in');
+              const checkOutGps = extractGpsInfo(item, 'check_out');
+              const isCapturing = capturingVisitId === item.id;
 
               return (
                 <div
@@ -252,7 +284,7 @@ export default function DailyTasks() {
                   className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/50 transition"
                 >
                   {/* 1. Salon Name & Address */}
-                  <div className="space-y-1 min-w-[220px]">
+                  <div className="space-y-1.5 min-w-[220px]">
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-slate-900 text-sm">
                         {item.salon_name}
@@ -283,6 +315,26 @@ export default function DailyTasks() {
                         </>
                       )}
                     </div>
+                    {(checkInGps || checkOutGps) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {checkInGps && (
+                          <GpsStatusBadge
+                            labelPrefix="Check-In:"
+                            gpsVerified={checkInGps.gpsVerified}
+                            lat={checkInGps.lat}
+                            lng={checkInGps.lng}
+                          />
+                        )}
+                        {checkOutGps && (
+                          <GpsStatusBadge
+                            labelPrefix="Check-Out:"
+                            gpsVerified={checkOutGps.gpsVerified}
+                            lat={checkOutGps.lat}
+                            lng={checkOutGps.lng}
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Actions Row: Check-In, Check-Out, Book Next Visit, Status Dropdown, Sales Details */}
@@ -291,10 +343,11 @@ export default function DailyTasks() {
                     {/* 2. Check-In Button / Status */}
                     {!item.hasCheckedIn ? (
                       <button
+                        disabled={isCapturing}
                         onClick={() => handleCheckIn(item)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
                       >
-                        Check-In
+                        {isCapturing ? 'Capturing GPS...' : 'Check-In'}
                       </button>
                     ) : (item.check_in || item.check_in_time) ? (
                       <span className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg flex items-center gap-1">
@@ -306,10 +359,11 @@ export default function DailyTasks() {
                     {/* 3. Check-Out Button */}
                     {item.isInProgress ? (
                       <button
+                        disabled={isCapturing}
                         onClick={() => handleCheckOut(item)}
-                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
                       >
-                        Check-Out
+                        {isCapturing ? 'Capturing GPS...' : 'Check-Out'}
                       </button>
                     ) : null}
 

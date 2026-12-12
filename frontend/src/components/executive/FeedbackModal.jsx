@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { X, Check, Calendar, AlertCircle } from 'lucide-react';
+import { X, Check, AlertCircle, Navigation, AlertTriangle } from 'lucide-react';
+import { GPS_DENIED_WARNING, formatGpsCoordinates } from '../../utils/gps';
 
 export default function FeedbackModal({
   isOpen,
@@ -73,6 +74,33 @@ export default function FeedbackModal({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* GPS Capture Status */}
+        {(() => {
+          const coords = visit.capturedCoords;
+          const coordsText = formatGpsCoordinates(
+            coords?.latitude ?? coords?.lat,
+            coords?.longitude ?? coords?.lng
+          );
+          if (coords?.gps_verified && coordsText) {
+            return (
+              <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl flex items-center gap-2">
+                <Navigation className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="font-medium">
+                  GPS Verified ({coordsText})
+                </span>
+              </div>
+            );
+          }
+          return (
+            <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="flex-1 leading-relaxed font-medium">
+                {coords?.warning || GPS_DENIED_WARNING}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Error Message */}
         {errorMessage && (

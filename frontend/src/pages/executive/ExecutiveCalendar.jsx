@@ -12,15 +12,22 @@ import {
   Check,
   Navigation,
   FileText,
-  ArrowRight
+  ArrowRight,
+  AlertTriangle
 } from 'lucide-react';
 import { useDemoStore } from '../../context/DemoStoreContext';
 import { LEAD_STATUS_OPTIONS } from '../../data/mockData';
 import FeedbackModal from '../../components/executive/FeedbackModal';
 import SalesDetailsModal from '../../components/executive/SalesDetailsModal';
 import BookNextVisitModal from '../../components/executive/BookNextVisitModal';
+import GpsStatusBadge from '../../components/GpsStatusBadge';
 import { formatAddress } from '../../utils/address';
 import { formatTime, getVisitTimeString } from '../../utils/dateTime';
+import {
+  captureGpsPosition,
+  extractGpsInfo,
+  GPS_DENIED_WARNING
+} from '../../utils/gps';
 
 const toLocalDateString = (d) => {
   const year = d.getFullYear();
@@ -35,35 +42,6 @@ const isSameDay = (d1, d2) => {
     d1.getMonth() === d2.getMonth() &&
     d1.getDate() === d2.getDate()
   );
-};
-
-// Graceful GPS coordinate capture
-const captureGpsPosition = () => {
-  return new Promise((resolve) => {
-    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const dateStr = new Date().toISOString().split('T')[0];
-
-    if (!('geolocation' in navigator)) {
-      resolve({ lat: null, lng: null, time: timeStr, date: dateStr, status_text: 'GPS Unavailable' });
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        resolve({
-          lat: Number(pos.coords.latitude.toFixed(5)),
-          lng: Number(pos.coords.longitude.toFixed(5)),
-          time: timeStr,
-          date: dateStr,
-          status_text: 'GPS Verified'
-        });
-      },
-      () => {
-        resolve({ lat: null, lng: null, time: timeStr, date: dateStr, status_text: 'GPS Unavailable' });
-      },
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
-    );
-  });
 };
 
 export default function ExecutiveCalendar() {
@@ -88,6 +66,7 @@ export default function ExecutiveCalendar() {
   const [feedbackVisit, setFeedbackVisit] = useState(null);
   const [salesSalon, setSalesSalon] = useState(null);
   const [bookNextVisitTarget, setBookNextVisitTarget] = useState(null);
+  const [gpsWarning, setGpsWarning] = useState(null);
 
   // Compute 7 days for the current week (Monday through Sunday)
   const weekDays = useMemo(() => {
@@ -191,7 +170,14 @@ export default function ExecutiveCalendar() {
     try {
       setIsCheckingIn(true);
       const coords = await captureGpsPosition();
-      await checkInVisit(visit.id, coords);
+      const res = await checkInVisit(visit.id, coords);
+      if (res) {
+        if (!coords.gps_verified) {
+          setGpsWarning(coords.warning || GPS_DENIED_WARNING);
+        } else {
+          setGpsWarning(null);
+        }
+      }
     } finally {
       setIsCheckingIn(false);
     }
@@ -206,8 +192,14 @@ export default function ExecutiveCalendar() {
   // Submit Feedback from FeedbackModal
   const handleConfirmFeedback = async (feedbackData) => {
     if (!feedbackVisit) return { success: false };
-    const res = await checkOutWithFeedback(feedbackVisit.id, feedbackData, feedbackVisit.capturedCoords);
+    const coords = feedbackVisit.capturedCoords;
+    const res = await checkOutWithFeedback(feedbackVisit.id, feedbackData, coords);
     if (res && res.success !== false) {
+      if (!coords?.gps_verified) {
+        setGpsWarning(coords?.warning || GPS_DENIED_WARNING);
+      } else {
+        setGpsWarning(null);
+      }
       setFeedbackVisit(null);
       return { success: true };
     }
@@ -350,6 +342,7 @@ export default function ExecutiveCalendar() {
                         key={v.id}
                         onClick={(e) => {
                           e.stopPropagation();
+                          setGpsWarning(null);
                           setSelectedVisitId(v.id);
                         }}
                         className={`p-2.5 rounded-lg border text-xs shadow-2xs transition cursor-pointer group text-left ${
@@ -467,6 +460,24 @@ export default function ExecutiveCalendar() {
               </button>
             </div>
 
+            {/* Inline GPS Permission Warning */}
+            {gpsWarning && (
+              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl flex items-start justify-between gap-2 text-xs">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span className="font-medium leading-relaxed">{gpsWarning}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGpsWarning(null)}
+                  className="p-0.5 text-amber-700 hover:bg-amber-100 rounded cursor-pointer"
+                  aria-label="Dismiss GPS warning"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Salon Details Section */}
             <div className="p-4 bg-slate-50/70 border border-slate-200/80 rounded-xl space-y-2.5 text-xs">
               <div className="flex items-start gap-2 text-slate-600">
@@ -560,16 +571,22 @@ export default function ExecutiveCalendar() {
               )}
 
               {/* 2. In Progress: Check-Out, Feedback, and Sales Details */}
-              {selectedVisit.status === 'In Progress' && (
+              {selectedVisit.status === 'In Progress' && (() => {
+                const checkInGps = extractGpsInfo(selectedVisit, 'check_in');
+                return (
                 <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3">
-                  <div className="flex items-center justify-between text-xs pb-1 border-b border-blue-200/60">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs pb-2 border-b border-blue-200/60">
                     <span className="font-semibold text-blue-900 flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                       Checked In: {formatTime(selectedVisit.check_in_time || selectedVisit.check_in?.time) || 'Recorded'}
                     </span>
-                    <span className="text-[10px] font-medium text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
-                      {selectedVisit.check_in?.status_text || 'GPS Verified'}
-                    </span>
+                    {checkInGps && (
+                      <GpsStatusBadge
+                        gpsVerified={checkInGps.gpsVerified}
+                        lat={checkInGps.lat}
+                        lng={checkInGps.lng}
+                      />
+                    )}
                   </div>
 
                   <p className="text-xs text-blue-800">
@@ -600,7 +617,8 @@ export default function ExecutiveCalendar() {
                     </button>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* 3. Completed: Read-Only Summary & Sales Record */}
               {selectedVisit.status === 'Completed' && (
@@ -639,22 +657,41 @@ export default function ExecutiveCalendar() {
                       </div>
                     </div>
 
-                    {(selectedVisit.check_in || selectedVisit.check_out || selectedVisit.check_in_time || selectedVisit.check_out_time) && (
-                      <div className="grid grid-cols-2 gap-2 text-slate-600 pt-1.5 border-t border-slate-200/60">
-                        <div>
-                          <span className="text-[10px] text-slate-400 block font-semibold">CHECK-IN</span>
-                          <span className="font-medium text-slate-800">
-                            {formatTime(selectedVisit.check_in_time || selectedVisit.check_in?.time) || '—'} {selectedVisit.check_in?.status_text ? `(${selectedVisit.check_in.status_text})` : ''}
-                          </span>
+                    {(() => {
+                      const checkInGps = extractGpsInfo(selectedVisit, 'check_in');
+                      const checkOutGps = extractGpsInfo(selectedVisit, 'check_out');
+                      if (!checkInGps && !checkOutGps) return null;
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-slate-600 pt-1.5 border-t border-slate-200/60">
+                          {checkInGps && (
+                            <div className="space-y-1">
+                              <span className="text-[10px] text-slate-400 block font-semibold">CHECK-IN</span>
+                              <div className="font-medium text-slate-800">
+                                {formatTime(checkInGps.time) || '—'}
+                              </div>
+                              <GpsStatusBadge
+                                gpsVerified={checkInGps.gpsVerified}
+                                lat={checkInGps.lat}
+                                lng={checkInGps.lng}
+                              />
+                            </div>
+                          )}
+                          {checkOutGps && (
+                            <div className="space-y-1">
+                              <span className="text-[10px] text-slate-400 block font-semibold">CHECK-OUT</span>
+                              <div className="font-medium text-slate-800">
+                                {formatTime(checkOutGps.time) || '—'}
+                              </div>
+                              <GpsStatusBadge
+                                gpsVerified={checkOutGps.gpsVerified}
+                                lat={checkOutGps.lat}
+                                lng={checkOutGps.lng}
+                              />
+                            </div>
+                          )}
                         </div>
-                        <div>
-                          <span className="text-[10px] text-slate-400 block font-semibold">CHECK-OUT</span>
-                          <span className="font-medium text-slate-800">
-                            {formatTime(selectedVisit.check_out_time || selectedVisit.check_out?.time) || '—'} {selectedVisit.check_out?.status_text ? `(${selectedVisit.check_out.status_text})` : ''}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {(selectedVisit.feedback?.notes || selectedVisit.notes) && (
                       <div className="pt-1.5 border-t border-slate-200/60">

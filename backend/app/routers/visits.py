@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, status, Depends
 from app.database import get_supabase
 from app.dependencies import get_current_user, require_manager, get_manager_executive_ids
 from app.config import settings
+from app.utils.gps import resolve_gps_coordinates, build_gps_event_payload
 
 router = APIRouter()
 
@@ -35,9 +36,12 @@ class AllocateVisitRequest(BaseModel):
 class CheckInRequest(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    gps_verified: Optional[bool] = None
     time: Optional[str] = None
     date: Optional[str] = None
-    status_text: Optional[str] = "GPS Verified"
+    status_text: Optional[str] = None
 
 class FeedbackPayload(BaseModel):
     visit_outcome: str
@@ -50,9 +54,12 @@ class FeedbackPayload(BaseModel):
 class CheckOutRequest(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    gps_verified: Optional[bool] = None
     time: Optional[str] = None
     date: Optional[str] = None
-    status_text: Optional[str] = "GPS Verified"
+    status_text: Optional[str] = None
     follow_up_date: Optional[py_date] = None
     feedback: FeedbackPayload
 
@@ -113,24 +120,22 @@ async def get_visits(
                 sid = v.get("salon_id")
                 
                 check_in_obj = None
-                if v.get("check_in_time") or v.get("check_in_lat"):
-                    check_in_obj = {
-                        "time": str(v.get("check_in_time") or ""),
-                        "lat": v.get("check_in_lat"),
-                        "lng": v.get("check_in_lng"),
-                        "gps_verified": v.get("check_in_gps_verified", False),
-                        "status_text": "GPS Verified" if v.get("check_in_gps_verified") else "GPS Unavailable"
-                    }
+                if v.get("check_in_time") or v.get("check_in_lat") is not None:
+                    check_in_obj = build_gps_event_payload(
+                        v.get("check_in_time"),
+                        v.get("check_in_lat"),
+                        v.get("check_in_lng"),
+                        v.get("check_in_gps_verified", False),
+                    )
 
                 check_out_obj = None
-                if v.get("check_out_time") or v.get("check_out_lat"):
-                    check_out_obj = {
-                        "time": str(v.get("check_out_time") or ""),
-                        "lat": v.get("check_out_lat"),
-                        "lng": v.get("check_out_lng"),
-                        "gps_verified": v.get("check_out_gps_verified", False),
-                        "status_text": "GPS Verified" if v.get("check_out_gps_verified") else "GPS Unavailable"
-                    }
+                if v.get("check_out_time") or v.get("check_out_lat") is not None:
+                    check_out_obj = build_gps_event_payload(
+                        v.get("check_out_time"),
+                        v.get("check_out_lat"),
+                        v.get("check_out_lng"),
+                        v.get("check_out_gps_verified", False),
+                    )
 
                 feedback_obj = None
                 if v.get("visit_outcome") or v.get("feedback"):
@@ -355,24 +360,54 @@ async def check_in_visit(
 ):
     """Records GPS check-in time and coordinates; sets status to 'In Progress'."""
     now_iso = datetime.now(timezone.utc).isoformat()
-    is_gps = request.lat is not None and request.lng is not None
+    resolved_lat, resolved_lng, is_gps = resolve_gps_coordinates(
+        lat=request.lat,
+        lng=request.lng,
+        latitude=request.latitude,
+        longitude=request.longitude,
+        gps_verified=request.gps_verified,
+    )
 
     update_payload = {
         "status": "In Progress",
         "check_in_time": now_iso,
-        "check_in_lat": request.lat,
-        "check_in_lng": request.lng,
+        "check_in_lat": resolved_lat,
+        "check_in_lng": resolved_lng,
         "check_in_gps_verified": is_gps
     }
 
     try:
         db = get_supabase()
+        existing_res = db.table("visits").select("id, executive_id").eq("id", visit_id).execute()
+        if not existing_res.data:
+            raise HTTPException(status_code=404, detail=f"Visit with ID '{visit_id}' not found")
+        if (
+            current_user.get("role") == "executive"
+            and str(existing_res.data[0].get("executive_id")) != str(current_user["id"])
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to check in to another executive's visit."
+            )
+
         res = db.table("visits").update(update_payload).eq("id", visit_id).execute()
         if res.data and len(res.data) > 0:
-            salon_id = res.data[0].get("salon_id")
+            row = res.data[0]
+            salon_id = row.get("salon_id")
             if salon_id:
                 db.table("salons").update({"lead_status": "Visited"}).eq("salon_id", salon_id).execute()
-            return res.data[0]
+            return {
+                **row,
+                "latitude": row.get("check_in_lat"),
+                "longitude": row.get("check_in_lng"),
+                "gps_verified": row.get("check_in_gps_verified", False),
+                "check_in": build_gps_event_payload(
+                    row.get("check_in_time"),
+                    row.get("check_in_lat"),
+                    row.get("check_in_lng"),
+                    row.get("check_in_gps_verified", False),
+                ),
+            }
         raise HTTPException(status_code=404, detail=f"Visit with ID '{visit_id}' not found")
     except HTTPException:
         raise
@@ -446,13 +481,19 @@ async def check_out_visit(
             )
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    is_gps = request.lat is not None and request.lng is not None
+    resolved_lat, resolved_lng, is_gps = resolve_gps_coordinates(
+        lat=request.lat,
+        lng=request.lng,
+        latitude=request.latitude,
+        longitude=request.longitude,
+        gps_verified=request.gps_verified,
+    )
 
     update_payload = {
         "status": "Completed",
         "check_out_time": now_iso,
-        "check_out_lat": request.lat,
-        "check_out_lng": request.lng,
+        "check_out_lat": resolved_lat,
+        "check_out_lng": resolved_lng,
         "check_out_gps_verified": is_gps,
         "visit_outcome": visit_outcome,
         "customer_interest": request.feedback.customer_interest,
@@ -506,6 +547,15 @@ async def check_out_visit(
 
         return {
             **completed_visit,
+            "latitude": completed_visit.get("check_out_lat"),
+            "longitude": completed_visit.get("check_out_lng"),
+            "gps_verified": completed_visit.get("check_out_gps_verified", False),
+            "check_out": build_gps_event_payload(
+                completed_visit.get("check_out_time"),
+                completed_visit.get("check_out_lat"),
+                completed_visit.get("check_out_lng"),
+                completed_visit.get("check_out_gps_verified", False),
+            ),
             "salon_lead_status": target_lead_status,
             "next_visit_booked": bool(follow_up_date),
             "follow_up_visit": follow_up_visit
